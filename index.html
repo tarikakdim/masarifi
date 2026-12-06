@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f766e">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>مصاريفي</title>
+<style>
+:root{--bg:#f4f6f5;--card:#fff;--ink:#14231f;--mut:#6b7c76;--pri:#0f766e;--inc:#15803d;--exp:#b91c1c;--warn:#b45309;--line:#e2e8e5}
+*{box-sizing:border-box;margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif}
+body{background:var(--bg);color:var(--ink);padding-bottom:84px;min-height:100vh}
+header{background:var(--pri);color:#fff;padding:14px 16px;display:flex;justify-content:space-between;align-items:center;position:sticky;top:0;z-index:5}
+header h1{font-size:18px}
+main{padding:14px;max-width:640px;margin:auto}
+.card{background:var(--card);border-radius:14px;padding:14px;margin-bottom:12px;box-shadow:0 1px 3px #0001}
+.card h2{font-size:15px;margin-bottom:10px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.big{font-size:28px;font-weight:700}
+.inc{color:var(--inc)}.exp{color:var(--exp)}.mut{color:var(--mut);font-size:13px}
+input,select,button{font-size:16px;padding:12px;border-radius:10px;border:1px solid var(--line);width:100%;background:#fff;color:var(--ink)}
+label{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
+button{background:var(--pri);color:#fff;border:0;font-weight:600;cursor:pointer;margin-top:12px}
+button.sec{background:#e7efec;color:var(--pri)}button.del{background:none;color:var(--exp);width:auto;margin:0;padding:6px}
+.seg{display:flex;gap:6px}.seg button{margin:0;background:#e7efec;color:var(--ink)}.seg button.on.i{background:var(--inc);color:#fff}.seg button.on.e{background:var(--exp);color:#fff}
+.bar{height:8px;background:var(--line);border-radius:6px;overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:var(--pri)}
+.bar.w i{background:var(--warn)}.bar.o i{background:var(--exp)}
+nav{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid var(--line);display:flex;padding-bottom:env(safe-area-inset-bottom)}
+nav button{margin:0;border-radius:0;background:none;color:var(--mut);font-size:12px;padding:12px 2px;font-weight:500}nav button.on{color:var(--pri);font-weight:700}
+.alert{background:#fef3c7;border-right:4px solid var(--warn);padding:10px;border-radius:8px;margin-bottom:8px;font-size:14px}
+.alert.o{background:#fee2e2;border-color:var(--exp)}
+.item{padding:10px 0;border-bottom:1px solid var(--line)}.item:last-child{border:0}
+#lock{position:fixed;inset:0;background:var(--pri);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;gap:10px;z-index:50}
+#lock input{max-width:260px;text-align:center;font-size:24px;letter-spacing:8px}
+#lock button{max-width:260px;background:#fff;color:var(--pri)}
+</style>
+</head>
+<body>
+<div id="lock"></div>
+<header><h1>💰 مصاريفي</h1><span id="mo" class="mut" style="color:#d1fae5"></span></header>
+<main id="app"></main>
+<nav id="nav"></nav>
+<script>
+const CATS_E=['سكن','طعام','مواصلات','فواتير','صحة','تعليم','ديون','ترفيه','ملابس','أخرى'];
+const NEEDS=['سكن','طعام','مواصلات','فواتير','صحة','تعليم','ديون'];
+const CATS_I=['راتب','عمل حر','أخرى'];
+const te=new TextEncoder(),td=new TextDecoder();
+const b64=a=>btoa(String.fromCharCode(...new Uint8Array(a))),ub=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let S=null,KEY=null,SALT=null,tab='home',mon=new Date().toISOString().slice(0,7),type='e',timer;
+const fmt=n=>Number(n).toLocaleString('ar-MA',{maximumFractionDigits:2})+' '+S.cur;
+const $=id=>document.getElementById(id);
+
+// ---------- crypto (AES-GCM, key from PIN via PBKDF2) ----------
+async function derive(pin,salt){const k=await crypto.subtle.importKey('raw',te.encode(pin),'PBKDF2',false,['deriveKey']);
+ return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:250000,hash:'SHA-256'},k,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])}
+async function save(){const iv=crypto.getRandomValues(new Uint8Array(12));
+ const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},KEY,te.encode(JSON.stringify(S)));
+ localStorage.setItem('fin',JSON.stringify({s:b64(SALT),iv:b64(iv),ct:b64(ct)}))}
+async function open(pin){const o=JSON.parse(localStorage.getItem('fin'));SALT=ub(o.s);const k=await derive(pin,SALT);
+ const p=await crypto.subtle.decrypt({name:'AES-GCM',iv:ub(o.iv)},k,ub(o.ct));KEY=k;S=JSON.parse(td.decode(p))}
+
+// ---------- lock screen ----------
+function showLock(){
+ clearTimeout(timer);S=null;KEY=null;
+ const first=!localStorage.getItem('fin');
+ $('lock').style.display='flex';
+ $('lock').innerHTML=`<div style="font-size:48px">🔒</div><h2>${first?'أنشئ رمز PIN (6 أرقام أو أكثر)':'أدخل رمز PIN'}</h2>
+ <input id="pin" type="password" inputmode="numeric" autocomplete="off">
+ ${first?'<input id="pin2" type="password" inputmode="numeric" placeholder="أعد الرمز" autocomplete="off">':''}
+ <button id="go">${first?'إنشاء':'فتح'}</button><p id="err" style="min-height:20px"></p>
+ ${first?'<p class="mut" style="color:#d1fae5;text-align:center;max-width:280px">البيانات مشفّرة على هذا الجهاز فقط. إذا نسيت الرمز لا يمكن استرجاعها — احتفظ بنسخة احتياطية.</p>':''}`;
+ $('go').onclick=async()=>{
+  const p=$('pin').value,e=$('err');
+  const f=JSON.parse(localStorage.getItem('finf')||'{"n":0,"t":0}');
+  if(Date.now()<f.t)return e.textContent='محاولات كثيرة. انتظر '+Math.ceil((f.t-Date.now())/1000)+' ث';
+  if(first){
+   if(p.length<6||!/^\d+$/.test(p))return e.textContent='6 أرقام على الأقل';
+   if(p!==$('pin2').value)return e.textContent='الرمزان غير متطابقين';
+   SALT=crypto.getRandomValues(new Uint8Array(16));KEY=await derive(p,SALT);
+   S={cur:'MAD',tx:[],budgets:{},goal:{name:'',target:0}};await save();
+  }else{
+   try{await open(p);localStorage.removeItem('finf')}
+   catch{f.n++;if(f.n>=5)f.t=Date.now()+30000*2**Math.min(f.n-5,6);localStorage.setItem('finf',JSON.stringify(f));return e.textContent='الرمز خاطئ'}
+  }
+  $('lock').style.display='none';render();arm();
+ };
+}
+function arm(){clearTimeout(timer);timer=setTimeout(showLock,120000)} // auto-lock after 2 min idle
+['click','touchstart','keydown'].forEach(ev=>addEventListener(ev,()=>S&&arm()));
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&S)showLock()});
+
+// ---------- data helpers ----------
+const mtx=()=>S.tx.filter(t=>t.d.startsWith(mon));
+const sum=(a,t)=>a.filter(x=>x.t===t).reduce((s,x)=>s+x.a,0);
+function byCat(a){const o={};a.filter(x=>x.t==='e').forEach(x=>o[x.c]=(o[x.c]||0)+x.a);return o}
+function shift(n){const d=new Date(mon+'-01');d.setMonth(d.getMonth()+n);mon=d.toISOString().slice(0,7);render()}
+
+// ---------- views ----------
+function pctBar(v,l){const p=l?Math.min(100,v/l*100):0;return `<div class="bar ${p>=100?'o':p>=80?'w':''}"><i style="width:${p}%"></i></div>`}
+const V={
+home(){
+ const a=mtx(),inc=sum(a,'i'),exp=sum(a,'e'),bal=inc-exp,bc=byCat(a);
+ const top=Object.entries(bc).sort((x,y)=>y[1]-x[1]);
+ let al='';
+ Object.entries(S.budgets).forEach(([c,l])=>{if(!l)return;const v=bc[c]||0;
+  if(v>=l)al+=`<div class="alert o">🚨 تجاوزت ميزانية «${c}»: ${fmt(v)} من ${fmt(l)}</div>`;
+  else if(v>=l*.8)al+=`<div class="alert">⚠️ اقتربت من حد «${c}»: ${fmt(v)} من ${fmt(l)}</div>`});
+ if(exp>inc&&exp>0)al+=`<div class="alert o">🚨 مصاريفك أكثر من دخلك هذا الشهر بـ ${fmt(exp-inc)}</div>`;
+ const g=S.goal;let goal='';
+ if(g.target>0){const sv=Math.max(0,S.tx.reduce((s,x)=>s+(x.t==='i'?x.a:-x.a),0));goal=`<div class="card"><h2>🎯 هدف الادخار: ${esc(g.name||'')}</h2><div class="row"><span>${fmt(sv)}</span><span class="mut">${fmt(g.target)}</span></div>${pctBar(sv,g.target)}</div>`}
+ return al+`<div class="card"><div class="mut">الرصيد هذا الشهر</div><div class="big ${bal<0?'exp':'inc'}">${fmt(bal)}</div>
+ <div class="row" style="margin-top:10px"><div><div class="mut">الدخل</div><b class="inc">${fmt(inc)}</b></div><div><div class="mut">المصاريف</div><b class="exp">${fmt(exp)}</b></div></div></div>
+ <div class="card"><h2>📊 أين ذهبت أموالك؟</h2>${top.length?top.map(([c,v])=>`<div style="margin-bottom:10px"><div class="row"><span>${c}</span><span>${fmt(v)} <span class="mut">(${Math.round(v/exp*100)}%)</span></span></div>${pctBar(v,exp)}</div>`).join(''):'<p class="mut">لا توجد مصاريف بعد.</p>'}</div>`+goal+insights(a,inc,exp,bc,top)},
+add(){
+ const cats=type==='e'?CATS_E:CATS_I;
+ return `<div class="card"><div class="seg"><button class="e ${type==='e'?'on':''}" onclick="type='e';render()">مصروف</button><button class="i ${type==='i'?'on':''}" onclick="type='i';render()">دخل</button></div>
+ <label>المبلغ</label><input id="a" type="number" inputmode="decimal" min="0" step="0.01">
+ <label>الفئة</label><select id="c">${cats.map(c=>`<option>${c}</option>`).join('')}</select>
+ <label>التاريخ</label><input id="d" type="date" value="${new Date().toISOString().slice(0,10)}">
+ <label>ملاحظة (اختياري)</label><input id="n" maxlength="80">
+ <button onclick="addTx()">حفظ</button></div>`},
+plan(){
+ const a=mtx(),inc=sum(a,'i'),bc=byCat(a);
+ const need=NEEDS.reduce((s,c)=>s+(bc[c]||0),0),exp=sum(a,'e'),want=exp-need,sv=inc-exp;
+ const row=(n,t,v,good)=>`<div style="margin-bottom:12px"><div class="row"><span>${n}</span><span>${fmt(v)} / ${fmt(t)}</span></div>${pctBar(good?t-v>0?0:0:v,t)}</div>`;
+ return `<div class="card"><h2>📐 خطة 50 / 30 / 20 حسب دخلك (${fmt(inc)})</h2>
+ ${inc?`${row('احتياجات 50%',inc*.5,need)}${row('رغبات 30%',inc*.3,want)}
+ <div class="row"><span>ادخار 20% (الهدف ${fmt(inc*.2)})</span><b class="${sv>=inc*.2?'inc':'exp'}">${fmt(sv)}</b></div>`:'<p class="mut">أضف دخلك لهذا الشهر لتظهر الخطة.</p>'}
+ <p class="mut" style="margin-top:8px">الاحتياجات: سكن، طعام، مواصلات، فواتير، صحة، تعليم، ديون.</p>
+ ${inc?'<button class="sec" onclick="autoBudget()">اقترح حدودًا للفئات تلقائيًا</button>':''}</div>
+ <div class="card"><h2>🧾 حد الإنفاق الشهري لكل فئة</h2>${CATS_E.map(c=>`<div style="margin-bottom:10px"><div class="row"><span>${c}</span><span class="mut">${fmt(bc[c]||0)}</span></div>
+ <input type="number" inputmode="decimal" min="0" placeholder="الحد" value="${S.budgets[c]||''}" onchange="S.budgets['${c}']=+this.value||0;save()">${pctBar(bc[c]||0,S.budgets[c])}</div>`).join('')}</div>
+ <div class="card"><h2>🎯 هدف الادخار</h2><label>الاسم</label><input value="${esc(S.goal.name)}" onchange="S.goal.name=this.value;save()">
+ <label>المبلغ المطلوب</label><input type="number" inputmode="decimal" value="${S.goal.target||''}" onchange="S.goal.target=+this.value||0;save()"></div>`},
+log(){
+ const a=mtx().sort((x,y)=>y.d.localeCompare(x.d)||y.id-x.id);
+ return `<div class="card"><h2>📒 العمليات (${a.length})</h2>${a.map(x=>`<div class="item row"><div><b>${x.c}</b> <span class="mut">${x.d}</span><div class="mut">${esc(x.n||'')}</div></div>
+ <div class="row"><b class="${x.t==='i'?'inc':'exp'}">${x.t==='i'?'+':'−'}${fmt(x.a)}</b><button class="del" onclick="delTx(${x.id})">🗑</button></div></div>`).join('')||'<p class="mut">لا توجد عمليات.</p>'}</div>`},
+set(){
+ return `<div class="card"><h2>⚙️ الإعدادات</h2><label>العملة</label><input value="${esc(S.cur)}" maxlength="6" onchange="S.cur=this.value||'MAD';save()">
+ <button class="sec" onclick="chPin()">تغيير رمز PIN</button>
+ <button class="sec" onclick="exp()">نسخة احتياطية (مشفّرة)</button>
+ <label>استرجاع نسخة احتياطية</label><input type="file" accept=".json" onchange="imp(this.files[0])">
+ <button class="sec" onclick="showLock()">🔒 قفل الآن</button>
+ <button style="background:var(--exp)" onclick="wipe()">حذف كل البيانات</button></div>
+ <p class="mut" style="text-align:center">تُحفظ البيانات مشفّرة (AES-256) على هذا الجهاز فقط. يُقفل التطبيق تلقائيًا بعد دقيقتين أو عند مغادرته.</p>`}
+};
+function insights(a,inc,exp,bc,top){
+ if(!exp)return'';const L=[];
+ if(top[0])L.push(`أكبر بند: «${top[0][0]}» (${Math.round(top[0][1]/exp*100)}% من مصاريفك).`);
+ const big=a.filter(x=>x.t==='e').sort((x,y)=>y.a-x.a)[0];if(big)L.push(`أكبر عملية: ${fmt(big.a)} في «${big.c}» بتاريخ ${big.d}.`);
+ const days=new Date().toISOString().slice(0,7)===mon?new Date().getDate():30;L.push(`متوسط الصرف اليومي: ${fmt(exp/days)}.`);
+ if(inc)L.push(`تصرف ${Math.round(exp/inc*100)}% من دخلك.`);
+ return `<div class="card"><h2>💡 ملاحظات</h2>${L.map(x=>`<div class="item">${x}</div>`).join('')}</div>`}
+
+// ---------- actions ----------
+async function addTx(){const a=+$('a').value;if(!(a>0))return alert('أدخل مبلغًا صحيحًا');
+ S.tx.push({id:Date.now(),t:type,a,c:$('c').value,d:$('d').value,n:$('n').value.trim()});await save();tab='home';render()}
+async function delTx(id){if(!confirm('حذف العملية؟'))return;S.tx=S.tx.filter(x=>x.id!==id);await save();render()}
+function autoBudget(){const inc=sum(mtx(),'i');
+ const w={سكن:.2,طعام:.15,مواصلات:.05,فواتير:.05,صحة:.02,تعليم:.02,ديون:.01,ترفيه:.12,ملابس:.06,أخرى:.12};
+ CATS_E.forEach(c=>S.budgets[c]=Math.round(inc*w[c]));save();render()}
+async function chPin(){const p=prompt('الرمز الجديد (6 أرقام على الأقل)');if(!p||p.length<6||!/^\d+$/.test(p))return alert('رمز غير صالح');
+ SALT=crypto.getRandomValues(new Uint8Array(16));KEY=await derive(p,SALT);await save();alert('تم تغيير الرمز')}
+function exp(){const b=new Blob([localStorage.getItem('fin')],{type:'application/json'}),u=URL.createObjectURL(b),l=document.createElement('a');
+ l.href=u;l.download='masarifi-backup-'+new Date().toISOString().slice(0,10)+'.json';l.click();URL.revokeObjectURL(u)}
+function imp(f){if(!f||!confirm('سيستبدل هذا كل بياناتك الحالية. متابعة؟'))return;
+ f.text().then(t=>{const o=JSON.parse(t);if(!o.s||!o.iv||!o.ct)throw 0;localStorage.setItem('fin',t);alert('تم. أدخل رمز النسخة المسترجعة.');showLock()}).catch(()=>alert('ملف غير صالح'))}
+function wipe(){if(confirm('حذف كل البيانات نهائيًا؟ لا يمكن التراجع.')&&confirm('تأكيد أخير: حذف كل شيء؟')){localStorage.removeItem('fin');localStorage.removeItem('finf');showLock()}}
+
+function render(){
+ if(!S)return;
+ $('mo').innerHTML=`<span onclick="shift(-1)" style="cursor:pointer;padding:6px">◀</span>${mon}<span onclick="shift(1)" style="cursor:pointer;padding:6px">▶</span>`;
+ $('app').innerHTML=V[tab]();
+ const T=[['home','🏠','الرئيسية'],['add','➕','إضافة'],['plan','📐','الخطة'],['log','📒','السجل'],['set','⚙️','إعدادات']];
+ $('nav').innerHTML=T.map(([k,i,n])=>`<button class="${tab===k?'on':''}" onclick="tab='${k}';render()">${i}<br>${n}</button>`).join('');
+}
+showLock();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>
