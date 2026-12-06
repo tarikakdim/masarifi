@@ -43,13 +43,13 @@ nav button{margin:0;border-radius:0;background:none;color:var(--mut);font-size:1
 <main id="app"></main>
 <nav id="nav"></nav>
 <script>
-const CATS_E=['سكن','طعام','مواصلات','فواتير','صحة','تعليم','ديون','ترفيه','ملابس','أخرى'];
+const CATS_E=['سكن','طعام','مواصلات','فواتير','صحة','تعليم','ديون','ترفيه','ملابس','سحب نقدي','تحويلات','عمل وإعلانات','عمولات','أخرى'];
 const NEEDS=['سكن','طعام','مواصلات','فواتير','صحة','تعليم','ديون'];
-const CATS_I=['راتب','عمل حر','أخرى'];
+const CATS_I=['راتب','عمل حر','تحويل وارد','أخرى'];
 const te=new TextEncoder(),td=new TextDecoder();
 const b64=a=>btoa(String.fromCharCode(...new Uint8Array(a))),ub=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let S=null,KEY=null,SALT=null,tab='home',mon=new Date().toISOString().slice(0,7),type='e',timer;
+let IMP=null,S=null,KEY=null,SALT=null,tab='home',mon=new Date().toISOString().slice(0,7),type='e',timer;
 const fmt=n=>Number(n).toLocaleString('ar-MA',{maximumFractionDigits:2})+' '+S.cur;
 const $=id=>document.getElementById(id);
 
@@ -121,7 +121,15 @@ add(){
  <label>الفئة</label><select id="c">${cats.map(c=>`<option>${c}</option>`).join('')}</select>
  <label>التاريخ</label><input id="d" type="date" value="${new Date().toISOString().slice(0,10)}">
  <label>ملاحظة (اختياري)</label><input id="n" maxlength="80">
- <button onclick="addTx()">حفظ</button></div>`},
+ <button onclick="addTx()">حفظ</button></div>
+ <div class="card"><h2>📥 استيراد كشف حساب (PDF أو نص)</h2><p class="mut" style="margin-bottom:8px">اختر كشف CIH بصيغة PDF. يُقرأ على هاتفك ولا يُرفع لأي جهة. يحتاج إنترنت في أول استعمال فقط.</p><input type="file" accept=".pdf,.csv,.txt" onchange="impPdf(this.files[0]);this.value=''"></div>`},
+imp(){
+ return `<div class="card"><h2>📥 معاينة الاستيراد</h2><p class="mut">${IMP.rows.length} عملية · ${IMP.from} ← ${IMP.to}</p>${IMP.check}
+ <div class="row" style="margin:8px 0"><span>دخل محدد: <b class="inc" id="si"></b></span><span>مصاريف محددة: <b class="exp" id="se"></b></span></div>
+ <p class="mut">التحويلات بين حساباتك مُلغاة التحديد تلقائيًا. راجع الفئات قبل الاستيراد.</p>
+ ${IMP.rows.map((r,i)=>`<div class="item"><div class="row"><label style="margin:0;display:flex;gap:8px;align-items:center;color:var(--ink);font-size:14px"><input type="checkbox" style="width:auto;padding:0" ${r.on?'checked':''} onchange="IMP.rows[${i}].on=this.checked;impSum()"><span>${r.d.slice(5)} · ${esc(r.n.slice(0,34))}</span></label><b class="${r.t==='i'?'inc':'exp'}">${fmt(r.a)}</b></div>
+ <select onchange="IMP.rows[${i}].c=this.value" style="padding:6px;margin-top:4px">${(r.t==='i'?CATS_I:CATS_E).map(c=>`<option ${c===r.c?'selected':''}>${c}</option>`).join('')}</select></div>`).join('')}
+ <button onclick="impGo()">استيراد المحدد</button><button class="sec" onclick="IMP=null;tab='add';render()">إلغاء</button></div>`},
 plan(){
  const a=mtx(),inc=sum(a,'i'),bc=byCat(a);
  const need=NEEDS.reduce((s,c)=>s+(bc[c]||0),0),exp=sum(a,'e'),want=exp-need,sv=inc-exp;
@@ -201,13 +209,60 @@ async function payDebt(id){const d=S.debts.find(x=>x.id===id),v=+prompt('مبل�
  d.paid+=v;S.tx.push({id:nid(),t:'e',a:v,c:'ديون',d:new Date().toISOString().slice(0,10),n:'دفعة: '+d.name});await save();render()}
 async function delDebt(id){if(!confirm('حذف هذا الدين من القائمة؟'))return;S.debts=S.debts.filter(x=>x.id!==id);await save();render()}
 
+// ---------- bank statement import (CIH PDF) ----------
+const num=x=>parseFloat(String(x).replace(/[\s\u00a0\u202f]/g,'').replace(',','.'));
+function guess(l,cr){const u=l.toUpperCase();
+ if(cr)return /SARL|SOCIETE/.test(u)?'عمل حر':'تحويل وارد';
+ const R=[[/COMMISSION/,'عمولات'],[/RETRAIT/,'سحب نقدي'],[/VIREMENT.*(EMIS|INSTANTANE)|VIRT EMIS/,'تحويلات'],[/FACTURE|INWI|SRM|LYDEC|REDAL|ONEE|MAROC TELECOM|ORANGE|\bIAM\b/,'فواتير'],
+ [/PHARMA|CLINIQUE|MEDECIN/,'صحة'],[/TOTAL|NAFTAM|AFRIQ|SHELL|STATION|PETROM|AUTOROUTE|CAREEM|INDRIVE/,'مواصلات'],
+ [/MIXTE|MARJANE|\bBIM\b|LABEL|CARREFOUR|SUPERMARCHE|EPICERIE|BOULANG/,'طعام'],
+ [/FACEBK|FACEBOOK|META|ANTHROPIC|CLOUDFLARE|MICROSOFT|GOOGLE|GITHUB|OPENAI/,'عمل وإعلانات'],[/SPOTIFY|NETFLIX|YOUTUBE|CINEMA/,'ترفيه']];
+ for(const[r,c]of R)if(r.test(u))return c;return'أخرى'}
+function loadPdfjs(){const B='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+ return window.pdfjsLib?Promise.resolve():new Promise((ok,no)=>{const e=document.createElement('script');e.src=B+'pdf.min.js';
+ e.onload=()=>{pdfjsLib.GlobalWorkerOptions.workerSrc=B+'pdf.worker.min.js';ok()};e.onerror=()=>no(new Error('offline'));document.head.appendChild(e)})}
+async function pdfLines(buf){await loadPdfjs();const doc=await pdfjsLib.getDocument({data:buf}).promise,out=[];
+ for(let p=1;p<=doc.numPages;p++){const tc=await(await doc.getPage(p)).getTextContent(),rows=[];
+  tc.items.forEach(it=>{if(!it.str.trim())return;const y=it.transform[5];let r=rows.find(r=>Math.abs(r.y-y)<3);if(!r)rows.push(r={y,a:[]});r.a.push([it.transform[4],it.str])});
+  rows.sort((a,b)=>b.y-a.y).forEach(r=>out.push(r.a.sort((a,b)=>a[0]-b[0]).map(x=>x[1]).join(' ').replace(/\s+/g,' ').trim()))}
+ return out}
+function parseStmt(L){
+ const hi=L.findIndex(l=>/RELEVE DE COMPTE BANCAIRE/.test(l)),holder=(L[hi+1]||'').toUpperCase().split(' ').filter(w=>w.length>1);
+ const cl=L.join('\n').match(/NOUVEAU SOLDE AU\s+(\d{2})\/(\d{2})\/(\d{4})/),cm=cl?+cl[2]:12,cy=cl?+cl[3]:new Date().getFullYear();
+ const seen={},rows=[];let tot=null;
+ L.forEach(l=>{let m=l.match(/TOTAL DES MOUVEMENTS\s+([\d ]+,\d{2})\s+([\d ]+,\d{2})/);if(m)tot=[num(m[1]),num(m[2])];
+  m=l.match(/^(\d{2})\/(\d{2})\s*\d{2}\/\d{2}\s+(.+?)\s+(\d{1,3}(?: \d{3})*,\d{2})$/);if(!m)return;
+  const n=m[3],a=num(m[4]),cr=/VIREMENT RECU|VIRT RECU|VERSEMENT|REMISE|REMBOURS|ANNUL/i.test(n),mo=+m[2],y=mo>cm?cy-1:cy;
+  const d=y+'-'+m[2]+'-'+m[1],t=cr?'i':'e',k0=d+'|'+a+'|'+n+'|'+t;seen[k0]=(seen[k0]||0)+1;
+  const own=holder.length>1&&holder.every(w=>n.toUpperCase().includes(w));
+  rows.push({d,a,t,n,c:guess(n,cr),k:k0+'#'+seen[k0],on:!own})});
+ const dr=rows.filter(r=>r.t==='e').reduce((s,r)=>s+r.a,0),cr=rows.filter(r=>r.t==='i').reduce((s,r)=>s+r.a,0);
+ const ok=tot&&Math.abs(dr-tot[0])<.02&&Math.abs(cr-tot[1])<.02;
+ const check=tot?(ok?'<div class="alert" style="background:#dcfce7;border-color:var(--inc)">✅ المجاميع مطابقة لكشف البنك</div>':`<div class="alert o">⚠️ المجاميع لا تطابق الكشف (المقروء: مدين ${fmt(dr)} / دائن ${fmt(cr)} — الكشف: ${fmt(tot[0])} / ${fmt(tot[1])}). راجع الصفوف.</div>`):'<div class="alert">لم أجد مجاميع الكشف للتحقق منها.</div>';
+ rows.sort((a,b)=>a.d.localeCompare(b.d));
+ return{rows,check,from:rows[0]?.d||'',to:rows.at(-1)?.d||''}}
+function parseText(t){const rows=[],seen={};
+ t.split(/\r?\n/).forEach(l=>{const m=l.match(/^\s*(\d{4}-\d{2}-\d{2})\s*;\s*([+-]?[\d.]+)\s*;\s*(.+?)\s*$/);if(!m)return;
+  const v=parseFloat(m[2]),a=Math.abs(v),cr=v>0,n=m[3],t2=cr?'i':'e',k0=m[1]+'|'+a+'|'+n+'|'+t2;seen[k0]=(seen[k0]||0)+1;
+  if(a>0)rows.push({d:m[1],a,t:t2,n,c:guess(n,cr),k:k0+'#'+seen[k0],on:true})});
+ rows.sort((a,b)=>a.d.localeCompare(b.d));
+ return{rows,check:'<div class="alert">ملف نصي: لا يوجد تحقق تلقائي من المجاميع. قارن الرصيد بعد الاستيراد مع رصيد البنك.</div>',from:rows[0]?.d||'',to:rows.at(-1)?.d||''}}
+async function impPdf(f){if(!f)return;
+ try{IMP=/\.pdf$/i.test(f.name)?parseStmt(await pdfLines(await f.arrayBuffer())):parseText(await f.text())}catch(e){return alert(e.message==='offline'?'يلزم اتصال بالإنترنت لقراءة الـ PDF لأول مرة':'تعذّرت قراءة الملف')}
+ if(!IMP.rows.length){IMP=null;return alert('لم أجد عمليات في هذا الملف')}
+ tab='imp';render()}
+function impSum(){const r=IMP.rows.filter(x=>x.on);$('si').textContent=fmt(sum(r,'i'));$('se').textContent=fmt(sum(r,'e'))}
+async function impGo(){const have=new Set(S.tx.map(x=>x.k).filter(Boolean));let n=0,dup=0;
+ IMP.rows.filter(r=>r.on).forEach(r=>{if(have.has(r.k)){dup++;return}S.tx.push({id:nid(),t:r.t,a:r.a,c:r.c,d:r.d,n:r.n.slice(0,80),k:r.k});n++});
+ mon=IMP.to.slice(0,7);IMP=null;await save();tab='home';render();alert('تم استيراد '+n+' عملية'+(dup?' وتخطي '+dup+' مكررة':''))}
+
 // ---------- actions ----------
 async function addTx(){const a=+$('a').value;if(!(a>0))return alert('أدخل مبلغًا صحيحًا');
  S.tx.push({id:Date.now(),t:type,a,c:$('c').value,d:$('d').value,n:$('n').value.trim()});await save();tab='home';render()}
 async function delTx(id){if(!confirm('حذف العملية؟'))return;S.tx=S.tx.filter(x=>x.id!==id);await save();render()}
 function autoBudget(){const inc=sum(mtx(),'i');
  const w={سكن:.2,طعام:.15,مواصلات:.05,فواتير:.05,صحة:.02,تعليم:.02,ديون:.01,ترفيه:.12,ملابس:.06,أخرى:.12};
- CATS_E.forEach(c=>S.budgets[c]=Math.round(inc*w[c]));save();render()}
+ CATS_E.forEach(c=>S.budgets[c]=Math.round(inc*(w[c]||0)));save();render()}
 async function chPin(){const p=prompt('الرمز الجديد (6 أرقام على الأقل)');if(!p||p.length<6||!/^\d+$/.test(p))return alert('رمز غير صالح');
  SALT=crypto.getRandomValues(new Uint8Array(16));KEY=await derive(p,SALT);await save();alert('تم تغيير الرمز')}
 function exp(){const b=new Blob([localStorage.getItem('fin')],{type:'application/json'}),u=URL.createObjectURL(b),l=document.createElement('a');
@@ -219,7 +274,7 @@ function wipe(){if(confirm('حذف كل البيانات نهائيًا؟ لا �
 function render(){
  if(!S)return;
  $('mo').innerHTML=`<span onclick="shift(-1)" style="cursor:pointer;padding:6px">◀</span>${mon}<span onclick="shift(1)" style="cursor:pointer;padding:6px">▶</span>`;
- $('app').innerHTML=V[tab]();
+ $('app').innerHTML=V[tab]();if(tab==='imp')impSum();
  const T=[['home','🏠','الرئيسية'],['add','➕','إضافة'],['debt','💳','الديون'],['plan','📐','الخطة'],['log','📒','السجل'],['set','⚙️','إعدادات']];
  $('nav').innerHTML=T.map(([k,i,n])=>`<button class="${tab===k?'on':''}" onclick="tab='${k}';render()">${i}<br>${n}</button>`).join('');
 }
