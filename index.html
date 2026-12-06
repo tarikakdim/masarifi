@@ -39,7 +39,7 @@ nav button{margin:0;border-radius:0;background:none;color:var(--mut);font-size:1
 </head>
 <body>
 <div id="lock"></div>
-<header><h1>💰 مصاريفي</h1><span id="mo" class="mut" style="color:#d1fae5"></span></header>
+<header><h1>💰 مصاريفي</h1><span id="sy" style="font-size:12px"></span><span id="mo" class="mut" style="color:#d1fae5"></span></header>
 <main id="app"></main>
 <nav id="nav"></nav>
 <script>
@@ -58,12 +58,80 @@ async function derive(pin,salt){const k=await crypto.subtle.importKey('raw',te.e
  return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:250000,hash:'SHA-256'},k,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])}
 async function save(){const iv=crypto.getRandomValues(new Uint8Array(12));
  const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},KEY,te.encode(JSON.stringify(S)));
- localStorage.setItem('fin',JSON.stringify({s:b64(SALT),iv:b64(iv),ct:b64(ct)}))}
+ localStorage.setItem('fin',JSON.stringify({s:b64(SALT),iv:b64(iv),ct:b64(ct),ts:Date.now()}));push()}
 async function open(pin){const o=JSON.parse(localStorage.getItem('fin'));SALT=ub(o.s);const k=await derive(pin,SALT);
  const p=await crypto.subtle.decrypt({name:'AES-GCM',iv:ub(o.iv)},k,ub(o.ct));KEY=k;S=JSON.parse(td.decode(p))}
 
+// ---------- account (email + password) & encrypted sync ----------
+// Fill these two (public) values from Supabase > Project Settings > API. Leave empty = local-only mode.
+const SB={url:'https://xjwarcofnlhllykthhve.supabase.co',key:'sb_publishable_DsEKYVgs2s6G4850EVAkXg_K0hl-qlk'};
+let SES=null;try{SES=JSON.parse(localStorage.getItem('finses')||'null')}catch{}
+const sy=m=>{const e=$('sy');if(e)e.textContent=m};
+async function sb(path,opt={}){
+ const r=await fetch(SB.url+path,{...opt,headers:{apikey:SB.key,...(SES?{Authorization:'Bearer '+SES.access_token}:{}),'Content-Type':'application/json',...(opt.headers||{})}});
+ const j=await r.json().catch(()=>({}));
+ if(!r.ok)throw new Error(j.msg||j.error_description||j.message||('HTTP '+r.status));
+ return j}
+function setSes(j){SES={access_token:j.access_token,refresh_token:j.refresh_token,exp:Date.now()+(j.expires_in||3600)*1000,uid:(j.user&&j.user.id)||(SES&&SES.uid),email:(j.user&&j.user.email)||(SES&&SES.email)};localStorage.setItem('finses',JSON.stringify(SES))}
+async function fresh(){
+ if(!SES)return false;if(Date.now()<SES.exp-60000)return true;
+ try{setSes(await sb('/auth/v1/token?grant_type=refresh_token',{method:'POST',body:JSON.stringify({refresh_token:SES.refresh_token})}));return true}
+ catch(e){if(/network|fetch/i.test(e.message))return true;SES=null;localStorage.removeItem('finses');return false}}
+async function pull(){
+ if(!await fresh())return;
+ const r=await sb('/rest/v1/vault?select=blob&limit=1');
+ if(r[0]&&r[0].blob){const b=r[0].blob,loc=JSON.parse(localStorage.getItem('fin')||'null');
+  if(!loc||(b.ts||0)>(loc.ts||0))localStorage.setItem('fin',JSON.stringify(b))}}
+async function pushNow(){
+ if(!SB.url||!SES||!await fresh())return;
+ await sb('/rest/v1/vault',{method:'POST',headers:{Prefer:'resolution=merge-duplicates'},body:JSON.stringify({user_id:SES.uid,blob:JSON.parse(localStorage.getItem('fin')),updated_at:new Date().toISOString()})})}
+let pt;
+function push(){if(!SB.url||!SES)return;clearTimeout(pt);sy('…');pt=setTimeout(()=>pushNow().then(()=>sy('☁️✓')).catch(()=>sy('☁️⚠️')),800)}
+async function afterAuth(){
+ const o=localStorage.getItem('finuid');
+ if(o&&o!==SES.uid)localStorage.removeItem('fin'); // different account on this device
+ localStorage.setItem('finuid',SES.uid);
+ try{await pull()}catch{}
+ showLock()}
+function showAuth(msg){
+ clearTimeout(timer);S=null;KEY=null;$('lock').style.display='flex';
+ $('lock').innerHTML=`<div style="font-size:48px">👤</div><h2>تسجيل الدخول</h2>
+ <input id="em" type="email" autocomplete="email" placeholder="الإيميل" style="font-size:16px;letter-spacing:0">
+ <input id="pw" type="password" autocomplete="current-password" placeholder="كلمة السر (8 أحرف على الأقل)" style="font-size:16px;letter-spacing:0">
+ <button id="b1">دخول</button><button id="b2" style="background:#0b5c56;color:#fff">إنشاء حساب</button>
+ <button id="b3" style="background:none;color:#d1fae5;text-decoration:underline">نسيت كلمة السر</button>
+ <p id="err" style="min-height:20px;text-align:center;max-width:300px">${msg||''}</p>`;
+ const val=()=>({email:$('em').value.trim(),password:$('pw').value}),e=$('err');
+ const run=async f=>{e.textContent='…';try{await f()}catch(x){e.textContent=/Invalid login/i.test(x.message)?'الإيميل أو كلمة السر غير صحيحة':/not confirmed/i.test(x.message)?'أكّد إيميلك أولًا من الرسالة المرسلة إليك':x.message}};
+ $('b1').onclick=()=>run(async()=>{const v=val();setSes(await sb('/auth/v1/token?grant_type=password',{method:'POST',body:JSON.stringify(v)}));await afterAuth()});
+ $('b2').onclick=()=>run(async()=>{const v=val();if(v.password.length<8)throw new Error('كلمة السر 8 أحرف على الأقل');
+  const j=await sb('/auth/v1/signup',{method:'POST',body:JSON.stringify(v)});
+  if(j.access_token){setSes(j);await afterAuth()}else e.textContent='أُرسل رابط تأكيد إلى إيميلك. افتحه ثم ارجع وسجّل الدخول.'});
+ $('b3').onclick=()=>run(async()=>{const v=val();if(!v.email)throw new Error('اكتب إيميلك أولًا');await sb('/auth/v1/recover',{method:'POST',body:JSON.stringify({email:v.email})});e.textContent='أُرسل رابط إعادة التعيين إلى إيميلك'})}
+function showNewPass(){
+ $('lock').style.display='flex';
+ $('lock').innerHTML=`<div style="font-size:48px">🔑</div><h2>كلمة سر جديدة</h2>
+ <input id="np" type="password" autocomplete="new-password" placeholder="كلمة السر الجديدة" style="font-size:16px;letter-spacing:0">
+ <button id="go">حفظ</button><p id="err" style="min-height:20px"></p>`;
+ $('go').onclick=async()=>{const p=$('np').value;if(p.length<8)return $('err').textContent='8 أحرف على الأقل';
+  try{await sb('/auth/v1/user',{method:'PUT',body:JSON.stringify({password:p})});await afterAuth()}catch(x){$('err').textContent=x.message}}}
+async function logout(){
+ if(!confirm('تسجيل الخروج؟ تُحفظ بياناتك في حسابك وتُمسح النسخة من هذا الجهاز.'))return;
+ try{await pushNow()}catch{return alert('تعذّرت المزامنة. تحقق من الإنترنت ثم أعد المحاولة حتى لا تضيع بياناتك.')}
+ SES=null;['finses','fin','finuid','finf'].forEach(k=>localStorage.removeItem(k));showAuth()}
+async function boot(){
+ if(SB.url){const h=new URLSearchParams(location.hash.slice(1));
+  if(h.get('access_token')){
+   try{setSes({access_token:h.get('access_token'),refresh_token:h.get('refresh_token'),expires_in:+h.get('expires_in')||3600});
+    const u=await sb('/auth/v1/user');SES.uid=u.id;SES.email=u.email;localStorage.setItem('finses',JSON.stringify(SES));
+    history.replaceState(null,'',location.pathname);
+    if(h.get('type')==='recovery')return showNewPass();
+    return afterAuth()}catch{SES=null;localStorage.removeItem('finses')}}}
+ showLock()}
+
 // ---------- lock screen ----------
 function showLock(){
+ if(SB.url&&!SES)return showAuth();
  clearTimeout(timer);S=null;KEY=null;
  const first=!localStorage.getItem('fin');
  $('lock').style.display='flex';
@@ -85,7 +153,7 @@ function showLock(){
    try{await open(p);localStorage.removeItem('finf')}
    catch{f.n++;if(f.n>=5)f.t=Date.now()+30000*2**Math.min(f.n-5,6);localStorage.setItem('finf',JSON.stringify(f));return e.textContent='الرمز خاطئ'}
   }
-  $('lock').style.display='none';S.debts=S.debts||[];S.rec=S.rec||[];applyRec();render();arm();
+  $('lock').style.display='none';S.debts=S.debts||[];S.rec=S.rec||[];applyRec();render();arm();push();
  };
 }
 function arm(){clearTimeout(timer);timer=setTimeout(showLock,120000)} // auto-lock after 2 min idle
@@ -174,6 +242,7 @@ set(){
  <button class="sec" onclick="exp()">نسخة احتياطية (مشفّرة)</button>
  <label>استرجاع نسخة احتياطية</label><input type="file" accept=".json" onchange="imp(this.files[0])">
  <button class="sec" onclick="showLock()">🔒 قفل الآن</button>
+ ${SES?`<p class="mut" style="margin-top:10px">الحساب: ${esc(SES.email||'')}</p><button class="sec" onclick="logout()">تسجيل الخروج</button>`:''}
  <button style="background:var(--exp)" onclick="wipe()">حذف كل البيانات</button></div>
  <p class="mut" style="text-align:center">تُحفظ البيانات مشفّرة (AES-256) على هذا الجهاز فقط. يُقفل التطبيق تلقائيًا بعد دقيقتين أو عند مغادرته.</p>`}
 };
@@ -278,7 +347,7 @@ function render(){
  const T=[['home','🏠','الرئيسية'],['add','➕','إضافة'],['debt','💳','الديون'],['plan','📐','الخطة'],['log','📒','السجل'],['set','⚙️','إعدادات']];
  $('nav').innerHTML=T.map(([k,i,n])=>`<button class="${tab===k?'on':''}" onclick="tab='${k}';render()">${i}<br>${n}</button>`).join('');
 }
-showLock();
+boot();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
 </body>
