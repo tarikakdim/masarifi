@@ -32,6 +32,8 @@ nav button{margin:0;border-radius:0;background:none;color:var(--mut);font-size:1
 .alert{background:#fef3c7;border-right:4px solid var(--warn);padding:10px;border-radius:8px;margin-bottom:8px;font-size:14px}
 .alert.o{background:#fee2e2;border-color:var(--exp)}
 .item{padding:10px 0;border-bottom:1px solid var(--line)}.item:last-child{border:0}
+#rep{display:none}
+@media print{body.printing>*:not(#rep){display:none!important}body.printing #rep{display:block;direction:rtl;padding:10px}body.printing{background:#fff;padding:0}#rep h1{font-size:20px;margin-bottom:10px}#rep h2{font-size:15px;margin:16px 0 6px}#rep table{width:100%;border-collapse:collapse;font-size:12px}#rep td,#rep th{border:1px solid #bbb;padding:4px 6px;text-align:right}}
 #lock{position:fixed;inset:0;background:var(--pri);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;gap:10px;z-index:50}
 #lock input{max-width:260px;text-align:center;font-size:24px;letter-spacing:8px}
 #lock button{max-width:260px;background:#fff;color:var(--pri)}
@@ -166,6 +168,27 @@ const sum=(a,t)=>a.filter(x=>x.t===t).reduce((s,x)=>s+x.a,0);
 function byCat(a){const o={};a.filter(x=>x.t==='e').forEach(x=>o[x.c]=(o[x.c]||0)+x.a);return o}
 function shift(n){const d=new Date(mon+'-01');d.setMonth(d.getMonth()+n);mon=d.toISOString().slice(0,7);render()}
 
+// ---------- export (CSV for Excel, PDF via print) ----------
+function csvCell(v){v=String(v==null?'':v);if(/^[=+\-@\t\r]/.test(v))v="'"+v;return /[",\n\r]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}
+function xlsExport(all){
+ const a=(all?S.tx:mtx()).slice().sort((x,y)=>x.d.localeCompare(y.d));
+ const rows=[['التاريخ','النوع','الفئة','المبلغ','ملاحظة'],...a.map(x=>[x.d,x.t==='i'?'دخل':'مصروف',x.c,x.a,x.n||''])];
+ const blob=new Blob(['\ufeff'+rows.map(r=>r.map(csvCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
+ const l=document.createElement('a');l.href=URL.createObjectURL(blob);l.download='masarifi-'+(all?'all':mon)+'.csv';document.body.appendChild(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(l.href),5000)}
+function pdfExport(){
+ const a=mtx().sort((x,y)=>x.d.localeCompare(y.d)),inc=sum(a,'i'),ex=sum(a,'e'),bc=byCat(a);
+ const top=Object.entries(bc).sort((x,y)=>y[1]-x[1]);
+ const D=S.debts.filter(d=>dRem(d)>0);
+ const r=document.createElement('div');r.id='rep';
+ r.innerHTML=`<h1>تقرير مصاريفي — ${mon}</h1>
+ <table><tr><th>الدخل</th><th>المصاريف</th><th>الرصيد</th></tr><tr><td>${fmt(inc)}</td><td>${fmt(ex)}</td><td>${fmt(inc-ex)}</td></tr></table>
+ <h2>المصاريف حسب الفئة</h2><table>${top.map(([c,v])=>`<tr><td>${esc(c)}</td><td>${fmt(v)}</td><td>${Math.round(v/ex*100)}%</td></tr>`).join('')||'<tr><td>—</td></tr>'}</table>
+ ${D.length?`<h2>الديون المتبقية</h2><table>${D.map(d=>`<tr><td>${esc(d.name)}</td><td>${fmt(dRem(d))}</td><td>${fmt(d.min||0)}</td></tr>`).join('')}</table>`:''}
+ <h2>العمليات (${a.length})</h2><table>${a.map(x=>`<tr><td>${x.d}</td><td>${esc(x.c)}</td><td>${esc(x.n||'')}</td><td>${x.t==='i'?'+':'−'}${fmt(x.a)}</td></tr>`).join('')}</table>`;
+ document.body.appendChild(r);document.body.classList.add('printing');
+ const done=()=>{document.body.classList.remove('printing');r.remove();window.removeEventListener('afterprint',done)};
+ window.addEventListener('afterprint',done);setTimeout(()=>window.print(),50)}
+
 // ---------- charts ----------
 const PAL=['#0f766e','#b91c1c','#b45309','#1d4ed8','#7c3aed','#be185d','#0891b2','#65a30d','#ea580c','#475569','#9333ea','#ca8a04','#dc2626','#94a3b8'];
 function donut(top,exp){
@@ -265,6 +288,10 @@ set(){
  return `<div class="card"><h2>⚙️ الإعدادات</h2><label>العملة</label><input value="${esc(S.cur)}" maxlength="6" onchange="S.cur=this.value||'MAD';save()">
  <button class="sec" onclick="chPin()">تغيير رمز PIN</button>
  <button class="sec" onclick="exp()">نسخة احتياطية (مشفّرة)</button>
+ <button class="sec" onclick="xlsExport(0)">📊 تصدير الشهر إلى Excel</button>
+ <button class="sec" onclick="xlsExport(1)">📊 تصدير كل العمليات إلى Excel</button>
+ <button class="sec" onclick="pdfExport()">📄 تقرير الشهر PDF</button>
+ <p class="mut">الملفات تحوي بياناتك غير مشفّرة. احفظها في مكان آمن. في PDF اختر «حفظ كـ PDF» من نافذة الطباعة.</p>
  <label>استرجاع نسخة احتياطية</label><input type="file" accept=".json" onchange="imp(this.files[0])">
  <button class="sec" onclick="showLock()">🔒 قفل الآن</button>
  ${SES?`<p class="mut" style="margin-top:10px">الحساب: ${esc(SES.email||'')}</p><button class="sec" onclick="logout()">تسجيل الخروج</button>`:''}
