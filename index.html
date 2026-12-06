@@ -80,12 +80,12 @@ function showLock(){
    if(p.length<6||!/^\d+$/.test(p))return e.textContent='6 أرقام على الأقل';
    if(p!==$('pin2').value)return e.textContent='الرمزان غير متطابقين';
    SALT=crypto.getRandomValues(new Uint8Array(16));KEY=await derive(p,SALT);
-   S={cur:'MAD',tx:[],budgets:{},goal:{name:'',target:0}};await save();
+   S={cur:'MAD',tx:[],budgets:{},goal:{name:'',target:0},debts:[],rec:[]};await save();
   }else{
    try{await open(p);localStorage.removeItem('finf')}
    catch{f.n++;if(f.n>=5)f.t=Date.now()+30000*2**Math.min(f.n-5,6);localStorage.setItem('finf',JSON.stringify(f));return e.textContent='الرمز خاطئ'}
   }
-  $('lock').style.display='none';render();arm();
+  $('lock').style.display='none';S.debts=S.debts||[];S.rec=S.rec||[];applyRec();render();arm();
  };
 }
 function arm(){clearTimeout(timer);timer=setTimeout(showLock,120000)} // auto-lock after 2 min idle
@@ -133,8 +133,29 @@ plan(){
  ${inc?'<button class="sec" onclick="autoBudget()">اقترح حدودًا للفئات تلقائيًا</button>':''}</div>
  <div class="card"><h2>🧾 حد الإنفاق الشهري لكل فئة</h2>${CATS_E.map(c=>`<div style="margin-bottom:10px"><div class="row"><span>${c}</span><span class="mut">${fmt(bc[c]||0)}</span></div>
  <input type="number" inputmode="decimal" min="0" placeholder="الحد" value="${S.budgets[c]||''}" onchange="S.budgets['${c}']=+this.value||0;save()">${pctBar(bc[c]||0,S.budgets[c])}</div>`).join('')}</div>
+ <div class="card"><h2>🔁 عمليات شهرية متكررة</h2>
+ ${S.rec.map(r=>`<div class="item row"><div><b>${r.c}</b> <span class="mut">يوم ${r.day} من كل شهر</span><div class="mut">${esc(r.n||'')}</div></div><div class="row"><b class="${r.t==='i'?'inc':'exp'}">${r.t==='i'?'+':'−'}${fmt(r.a)}</b><button class="del" onclick="delRec(${r.id})">🗑</button></div></div>`).join('')||'<p class="mut">أضف الإيجار والفواتير والأقساط والراتب مرة واحدة، فتُسجَّل تلقائيًا كل شهر.</p>'}
+ <label>الفئة</label><select id="rc"><optgroup label="مصاريف">${CATS_E.map(c=>`<option value="e|${c}">${c}</option>`).join('')}</optgroup><optgroup label="مداخيل">${CATS_I.map(c=>`<option value="i|${c}">${c}</option>`).join('')}</optgroup></select>
+ <label>المبلغ</label><input id="ra" type="number" inputmode="decimal" min="0">
+ <label>اليوم من الشهر (1–28)</label><input id="rd" type="number" min="1" max="28" value="1">
+ <label>ملاحظة</label><input id="rn" maxlength="60"><button onclick="addRec()">إضافة</button></div>
  <div class="card"><h2>🎯 هدف الادخار</h2><label>الاسم</label><input value="${esc(S.goal.name)}" onchange="S.goal.name=this.value;save()">
  <label>المبلغ المطلوب</label><input type="number" inputmode="decimal" value="${S.goal.target||''}" onchange="S.goal.target=+this.value||0;save()"></div>`},
+debt(){
+ const D=S.debts,tot=D.reduce((s,d)=>s+dRem(d),0),mins=D.reduce((s,d)=>s+(dRem(d)>0?+d.min||0:0),0);
+ const order=D.filter(d=>dRem(d)>0).sort((x,y)=>(y.rate||0)-(x.rate||0)||dRem(x)-dRem(y));
+ return `<div class="card"><div class="mut">إجمالي الديون المتبقية</div><div class="big exp">${fmt(tot)}</div><div class="mut">الحد الأدنى الشهري: ${fmt(mins)}</div></div>`+
+ D.map(d=>`<div class="card"><div class="row"><b>${esc(d.name)}</b><button class="del" onclick="delDebt(${d.id})">🗑</button></div>
+ <div class="row"><span>المتبقي <b class="exp">${fmt(dRem(d))}</b></span><span class="mut">من ${fmt(d.total)}</span></div>${pctBar(d.paid,d.total)}
+ <div class="mut" style="margin-top:6px">القسط: ${fmt(d.min||0)} · الفائدة: ${d.rate||0}% · المدة المتوقعة: ${dMonths(d)}</div>
+ <button class="sec" onclick="payDebt(${d.id})">تسجيل دفعة</button></div>`).join('')+
+ (order.length?`<div class="card"><h2>🧭 خطة السداد</h2><p>ادفع الحد الأدنى لكل الديون، وضع أي مبلغ إضافي على <b>«${esc(order[0].name)}»</b> أولًا${order[0].rate?' (أعلى فائدة)':' (أصغر رصيد)'}. بعد سداده انقل نفس المبلغ للدين التالي.</p>
+ ${order.length>1?'<p class="mut" style="margin-top:6px">الترتيب: '+order.map(d=>esc(d.name)).join(' ← ')+'</p>':''}</div>`:'')+
+ `<div class="card"><h2>➕ إضافة دين</h2><label>الاسم (بنك، قرض، شخص…)</label><input id="dn" maxlength="40">
+ <label>المبلغ المتبقي</label><input id="dt" type="number" inputmode="decimal" min="0">
+ <label>القسط الشهري</label><input id="dm" type="number" inputmode="decimal" min="0">
+ <label>الفائدة السنوية % (اختياري)</label><input id="dr" type="number" inputmode="decimal" min="0" step="0.1">
+ <button onclick="addDebt()">حفظ الدين</button></div>`},
 log(){
  const a=mtx().sort((x,y)=>y.d.localeCompare(x.d)||y.id-x.id);
  return `<div class="card"><h2>📒 العمليات (${a.length})</h2>${a.map(x=>`<div class="item row"><div><b>${x.c}</b> <span class="mut">${x.d}</span><div class="mut">${esc(x.n||'')}</div></div>
@@ -156,6 +177,30 @@ function insights(a,inc,exp,bc,top){
  if(inc)L.push(`تصرف ${Math.round(exp/inc*100)}% من دخلك.`);
  return `<div class="card"><h2>💡 ملاحظات</h2>${L.map(x=>`<div class="item">${x}</div>`).join('')}</div>`}
 
+// ---------- recurring ----------
+let seq=0;const nid=()=>Date.now()*1000+(seq++%1000);
+const nextM=m=>{const d=new Date(m+'-01T00:00:00Z');d.setUTCMonth(d.getUTCMonth()+1);return d.toISOString().slice(0,7)};
+function applyRec(){const cur=new Date().toISOString().slice(0,7),today=new Date().toISOString().slice(0,10);let ch=false;
+ S.rec.forEach(r=>{let m=r.last?nextM(r.last):r.start;
+  while(m<=cur){const d=m+'-'+String(r.day).padStart(2,'0');if(d>today)break;
+   S.tx.push({id:nid(),t:r.t,a:r.a,c:r.c,d,n:r.n||'متكرر'});r.last=m;ch=true;m=nextM(m)}});
+ if(ch)save()}
+async function addRec(){const a=+$('ra').value,[t,c]=$('rc').value.split('|'),day=Math.min(28,Math.max(1,+$('rd').value||1));
+ if(!(a>0))return alert('أدخل مبلغًا صحيحًا');
+ S.rec.push({id:nid(),t,c,a,day,n:$('rn').value.trim(),start:new Date().toISOString().slice(0,7),last:''});
+ applyRec();await save();render()}
+async function delRec(id){if(!confirm('إيقاف هذه العملية المتكررة؟ (العمليات السابقة تبقى)'))return;S.rec=S.rec.filter(x=>x.id!==id);await save();render()}
+
+// ---------- debts ----------
+const dRem=d=>Math.max(0,d.total-d.paid);
+function dMonths(d){const B=dRem(d),P=+d.min,r=(+d.rate||0)/1200;if(!B)return'تم السداد ✅';if(!P)return'حدد القسط الشهري';
+ if(r===0)return Math.ceil(B/P)+' شهر';if(P<=r*B)return'القسط أقل من الفائدة — لن يُسدَّد';return Math.ceil(-Math.log(1-r*B/P)/Math.log(1+r))+' شهر'}
+async function addDebt(){const total=+$('dt').value;if(!$('dn').value.trim()||!(total>0))return alert('أدخل الاسم والمبلغ المتبقي');
+ S.debts.push({id:nid(),name:$('dn').value.trim(),total,paid:0,min:+$('dm').value||0,rate:+$('dr').value||0});await save();render()}
+async function payDebt(id){const d=S.debts.find(x=>x.id===id),v=+prompt('مبلغ الدفعة ('+S.cur+')');if(!(v>0))return;
+ d.paid+=v;S.tx.push({id:nid(),t:'e',a:v,c:'ديون',d:new Date().toISOString().slice(0,10),n:'دفعة: '+d.name});await save();render()}
+async function delDebt(id){if(!confirm('حذف هذا الدين من القائمة؟'))return;S.debts=S.debts.filter(x=>x.id!==id);await save();render()}
+
 // ---------- actions ----------
 async function addTx(){const a=+$('a').value;if(!(a>0))return alert('أدخل مبلغًا صحيحًا');
  S.tx.push({id:Date.now(),t:type,a,c:$('c').value,d:$('d').value,n:$('n').value.trim()});await save();tab='home';render()}
@@ -175,7 +220,7 @@ function render(){
  if(!S)return;
  $('mo').innerHTML=`<span onclick="shift(-1)" style="cursor:pointer;padding:6px">◀</span>${mon}<span onclick="shift(1)" style="cursor:pointer;padding:6px">▶</span>`;
  $('app').innerHTML=V[tab]();
- const T=[['home','🏠','الرئيسية'],['add','➕','إضافة'],['plan','📐','الخطة'],['log','📒','السجل'],['set','⚙️','إعدادات']];
+ const T=[['home','🏠','الرئيسية'],['add','➕','إضافة'],['debt','💳','الديون'],['plan','📐','الخطة'],['log','📒','السجل'],['set','⚙️','إعدادات']];
  $('nav').innerHTML=T.map(([k,i,n])=>`<button class="${tab===k?'on':''}" onclick="tab='${k}';render()">${i}<br>${n}</button>`).join('');
 }
 showLock();
