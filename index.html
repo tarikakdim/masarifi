@@ -155,7 +155,7 @@ function showLock(){
    try{await open(p);localStorage.removeItem('finf')}
    catch{f.n++;if(f.n>=5)f.t=Date.now()+30000*2**Math.min(f.n-5,6);localStorage.setItem('finf',JSON.stringify(f));return e.textContent='الرمز خاطئ'}
   }
-  $('lock').style.display='none';S.debts=S.debts||[];S.rec=S.rec||[];applyRec();render();arm();push();
+  $('lock').style.display='none';S.debts=S.debts||[];S.rec=S.rec||[];if(!S.goals){const g=S.goal||{};S.goals=g.target>0?[{id:nid(),name:g.name||'هدف',target:g.target,saved:Math.max(0,S.tx.reduce((s,x)=>s+(x.t==='i'?x.a:-x.a),0)),due:''}]:[]}applyRec();render();arm();push();
  };
 }
 function arm(){clearTimeout(timer);timer=setTimeout(showLock,120000)} // auto-lock after 2 min idle
@@ -188,6 +188,19 @@ function pdfExport(){
  document.body.appendChild(r);document.body.classList.add('printing');
  const done=()=>{document.body.classList.remove('printing');r.remove();window.removeEventListener('afterprint',done)};
  window.addEventListener('afterprint',done);setTimeout(()=>window.print(),50)}
+
+// ---------- savings goals ----------
+function gMonths(g){if(!g.due)return 0;const n=new Date(),d=new Date(g.due);return Math.max(1,(d.getFullYear()-n.getFullYear())*12+d.getMonth()-n.getMonth())}
+function goalCard(g,edit){const left=Math.max(0,g.target-g.saved),m=gMonths(g);
+ return `<div class="card"><div class="row"><b>🎯 ${esc(g.name)}</b>${edit?`<button class="del" onclick="delGoal(${g.id})">🗑</button>`:''}</div>
+ <div class="row"><span>${fmt(g.saved)}</span><span class="mut">${fmt(g.target)}</span></div>${pctBar(g.saved,g.target)}
+ ${left<=0?'<div class="mut" style="margin-top:6px">✅ تحقق الهدف</div>':g.due?`<div class="mut" style="margin-top:6px">المتبقي ${fmt(left)} · الموعد ${g.due} · ادخر ${fmt(Math.ceil(left/m))} شهريًا</div>`:`<div class="mut" style="margin-top:6px">المتبقي ${fmt(left)}</div>`}
+ ${edit?`<div class="row" style="gap:6px"><button class="sec" onclick="goalMove(${g.id},1)">+ إيداع</button><button class="sec" onclick="goalMove(${g.id},-1)">− سحب</button></div>`:''}</div>`}
+async function addGoal(){const t=+$('gt').value,n=$('gn').value.trim();if(!n||!(t>0))return alert('أدخل اسم الهدف والمبلغ');
+ S.goals.push({id:nid(),name:n,target:t,saved:Math.max(0,+$('gs').value||0),due:$('gd').value||''});await save();render()}
+async function goalMove(id,s){const g=S.goals.find(x=>x.id===id),v=+prompt((s>0?'مبلغ الإيداع (':'مبلغ السحب (')+S.cur+')');if(!(v>0))return;
+ g.saved=Math.max(0,g.saved+s*v);await save();render()}
+async function delGoal(id){if(!confirm('حذف هذا الهدف؟'))return;S.goals=S.goals.filter(x=>x.id!==id);await save();render()}
 
 // ---------- charts ----------
 const PAL=['#0f766e','#b91c1c','#b45309','#1d4ed8','#7c3aed','#be185d','#0891b2','#65a30d','#ea580c','#475569','#9333ea','#ca8a04','#dc2626','#94a3b8'];
@@ -225,8 +238,7 @@ home(){
   if(v>=l)al+=`<div class="alert o">🚨 تجاوزت ميزانية «${c}»: ${fmt(v)} من ${fmt(l)}</div>`;
   else if(v>=l*.8)al+=`<div class="alert">⚠️ اقتربت من حد «${c}»: ${fmt(v)} من ${fmt(l)}</div>`});
  if(exp>inc&&exp>0)al+=`<div class="alert o">🚨 مصاريفك أكثر من دخلك هذا الشهر بـ ${fmt(exp-inc)}</div>`;
- const g=S.goal;let goal='';
- if(g.target>0){const sv=Math.max(0,S.tx.reduce((s,x)=>s+(x.t==='i'?x.a:-x.a),0));goal=`<div class="card"><h2>🎯 هدف الادخار: ${esc(g.name||'')}</h2><div class="row"><span>${fmt(sv)}</span><span class="mut">${fmt(g.target)}</span></div>${pctBar(sv,g.target)}</div>`}
+ const goal=S.goals.map(g=>goalCard(g,0)).join('');
  return al+`<div class="card"><div class="mut">الرصيد هذا الشهر</div><div class="big ${bal<0?'exp':'inc'}">${fmt(bal)}</div>
  <div class="row" style="margin-top:10px"><div><div class="mut">الدخل</div><b class="inc">${fmt(inc)}</b></div><div><div class="mut">المصاريف</div><b class="exp">${fmt(exp)}</b></div></div></div>
  <div class="card"><h2>📊 أين ذهبت أموالك؟</h2>${top.length?top.map(([c,v])=>`<div style="margin-bottom:10px"><div class="row"><span>${c}</span><span>${fmt(v)} <span class="mut">(${Math.round(v/exp*100)}%)</span></span></div>${pctBar(v,exp)}</div>`).join(''):'<p class="mut">لا توجد مصاريف بعد.</p>'}</div>`+donut(top,exp)+bars6()+dayline(a)+goal+insights(a,inc,exp,bc,top)},
@@ -263,8 +275,12 @@ plan(){
  <label>المبلغ</label><input id="ra" type="number" inputmode="decimal" min="0">
  <label>اليوم من الشهر (1–28)</label><input id="rd" type="number" min="1" max="28" value="1">
  <label>ملاحظة</label><input id="rn" maxlength="60"><button onclick="addRec()">إضافة</button></div>
- <div class="card"><h2>🎯 هدف الادخار</h2><label>الاسم</label><input value="${esc(S.goal.name)}" onchange="S.goal.name=this.value;save()">
- <label>المبلغ المطلوب</label><input type="number" inputmode="decimal" value="${S.goal.target||''}" onchange="S.goal.target=+this.value||0;save()"></div>`},
+ ${S.goals.map(g=>goalCard(g,1)).join('')}
+ <div class="card"><h2>🎯 إضافة هدف ادخار</h2><label>الاسم (سيارة، سفر، طوارئ…)</label><input id="gn" maxlength="40">
+ <label>المبلغ المطلوب</label><input id="gt" type="number" inputmode="decimal" min="0">
+ <label>المدخر حاليًا (اختياري)</label><input id="gs" type="number" inputmode="decimal" min="0">
+ <label>الموعد (اختياري)</label><input id="gd" type="date">
+ <button onclick="addGoal()">حفظ الهدف</button></div>`},
 debt(){
  const D=S.debts,tot=D.reduce((s,d)=>s+dRem(d),0),mins=D.reduce((s,d)=>s+(dRem(d)>0?+d.min||0:0),0);
  const order=D.filter(d=>dRem(d)>0).sort((x,y)=>(y.rate||0)-(x.rate||0)||dRem(x)-dRem(y));
