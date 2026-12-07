@@ -82,8 +82,14 @@ async function fresh(){
 async function pull(){
  if(!await fresh())return;
  const r=await sb('/rest/v1/vault?select=blob&limit=1');
- if(r[0]&&r[0].blob){const b=r[0].blob,loc=JSON.parse(localStorage.getItem('fin')||'null');
-  if(!loc||(b.ts||0)>(loc.ts||0))localStorage.setItem('fin',JSON.stringify(b))}}
+ const b=r[0]&&r[0].blob,loc=JSON.parse(localStorage.getItem('fin')||'null');
+ if(b&&(!loc||(b.ts||0)>(loc.ts||0)))localStorage.setItem('fin',JSON.stringify(b));
+ else if(loc&&(!b||(loc.ts||0)>(b.ts||0)))await pushNow()}
+// never offer a new PIN while the account copy is unknown: an empty one would replace it
+async function start(){
+ if(SB.url&&SES){try{await pull()}catch{if(!localStorage.getItem('fin')){
+  $('lock').style.display='flex';$('lock').innerHTML='<h2>تعذّر جلب بياناتك</h2><p>تحقق من الإنترنت ثم أعد المحاولة.</p><button onclick="start()">إعادة المحاولة</button>';return}}}
+ showLock()}
 async function pushNow(){
  if(!SB.url||!SES||!await fresh())return;
  await sb('/rest/v1/vault',{method:'POST',headers:{Prefer:'resolution=merge-duplicates'},body:JSON.stringify({user_id:SES.uid,blob:JSON.parse(localStorage.getItem('fin')),updated_at:new Date().toISOString()})})}
@@ -93,8 +99,7 @@ async function afterAuth(){
  const o=localStorage.getItem('finuid');
  if(o&&o!==SES.uid)localStorage.removeItem('fin'); // different account on this device
  localStorage.setItem('finuid',SES.uid);
- try{await pull()}catch{}
- showLock()}
+ await start()}
 function showAuth(msg){
  clearTimeout(timer);S=null;KEY=null;$('lock').style.display='flex';
  $('lock').innerHTML=`<div style="font-size:48px">👤</div><h2>تسجيل الدخول</h2>
@@ -129,7 +134,7 @@ async function boot(){
     history.replaceState(null,'',location.pathname);
     if(h.get('type')==='recovery')return showNewPass();
     return afterAuth()}catch{SES=null;localStorage.removeItem('finses')}}}
- showLock()}
+ await start()}
 
 // ---------- lock screen ----------
 function showLock(){
@@ -152,15 +157,17 @@ function showLock(){
    SALT=crypto.getRandomValues(new Uint8Array(16));KEY=await derive(p,SALT);
    S={cur:'MAD',tx:[],budgets:{},goal:{name:'',target:0},debts:[],rec:[]};await save();
   }else{
+   try{await pull()}catch{}
    try{await open(p);localStorage.removeItem('finf')}
    catch{f.n++;if(f.n>=5)f.t=Date.now()+30000*2**Math.min(f.n-5,6);localStorage.setItem('finf',JSON.stringify(f));return e.textContent='الرمز خاطئ'}
   }
-  $('lock').style.display='none';S.debts=S.debts||[];S.rec=S.rec||[];if(!S.goals){const g=S.goal||{};S.goals=g.target>0?[{id:nid(),name:g.name||'هدف',target:g.target,saved:Math.max(0,S.tx.reduce((s,x)=>s+(x.t==='i'?x.a:-x.a),0)),due:''}]:[]}applyRec();render();arm();push();
+  $('lock').style.display='none';S.debts=S.debts||[];S.rec=S.rec||[];if(!S.goals){const g=S.goal||{};S.goals=g.target>0?[{id:nid(),name:g.name||'هدف',target:g.target,saved:Math.max(0,S.tx.reduce((s,x)=>s+(x.t==='i'?x.a:-x.a),0)),due:''}]:[]}applyRec();render();arm();
  };
 }
 function arm(){clearTimeout(timer);timer=setTimeout(showLock,120000)} // auto-lock after 2 min idle
 ['click','touchstart','keydown'].forEach(ev=>addEventListener(ev,()=>S&&arm()));
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&S)showLock()});
+// lock only after 60 s away: opening the file picker also hides the page
+let away=0;document.addEventListener('visibilitychange',()=>{if(document.hidden)away=Date.now();else if(S&&away&&Date.now()-away>60000)showLock()});
 
 // ---------- data helpers ----------
 const mtx=()=>S.tx.filter(t=>t.d.startsWith(mon));
@@ -240,7 +247,8 @@ home(){
  if(exp>inc&&exp>0)al+=`<div class="alert o">🚨 مصاريفك أكثر من دخلك هذا الشهر بـ ${fmt(exp-inc)}</div>`;
  const goal=S.goals.map(g=>goalCard(g,0)).join('');
  return al+`<div class="card"><div class="mut">الرصيد هذا الشهر</div><div class="big ${bal<0?'exp':'inc'}">${fmt(bal)}</div>
- <div class="row" style="margin-top:10px"><div><div class="mut">الدخل</div><b class="inc">${fmt(inc)}</b></div><div><div class="mut">المصاريف</div><b class="exp">${fmt(exp)}</b></div></div></div>
+ <div class="row" style="margin-top:10px"><div><div class="mut">الدخل</div><b class="inc">${fmt(inc)}</b></div><div><div class="mut">المصاريف</div><b class="exp">${fmt(exp)}</b></div></div>
+ <div class="row"><button style="background:var(--inc)" onclick="type='i';tab='add';render()">+ إضافة دخل</button><button style="background:var(--exp)" onclick="type='e';tab='add';render()">− إضافة مصروف</button></div></div>
  <div class="card"><h2>📊 أين ذهبت أموالك؟</h2>${top.length?top.map(([c,v])=>`<div style="margin-bottom:10px"><div class="row"><span>${c}</span><span>${fmt(v)} <span class="mut">(${Math.round(v/exp*100)}%)</span></span></div>${pctBar(v,exp)}</div>`).join(''):'<p class="mut">لا توجد مصاريف بعد.</p>'}</div>`+donut(top,exp)+bars6()+dayline(a)+goal+insights(a,inc,exp,bc,top)},
 add(){
  const cats=type==='e'?CATS_E:CATS_I;
@@ -405,7 +413,7 @@ async function chPin(){const p=prompt('الرمز الجديد (6 أرقام ع�
 function exp(){const b=new Blob([localStorage.getItem('fin')],{type:'application/json'}),u=URL.createObjectURL(b),l=document.createElement('a');
  l.href=u;l.download='masarifi-backup-'+new Date().toISOString().slice(0,10)+'.json';l.click();URL.revokeObjectURL(u)}
 function imp(f){if(!f||!confirm('سيستبدل هذا كل بياناتك الحالية. متابعة؟'))return;
- f.text().then(t=>{const o=JSON.parse(t);if(!o.s||!o.iv||!o.ct)throw 0;localStorage.setItem('fin',t);alert('تم. أدخل رمز النسخة المسترجعة.');showLock()}).catch(()=>alert('ملف غير صالح'))}
+ f.text().then(t=>{const o=JSON.parse(t);if(!o.s||!o.iv||!o.ct)throw 0;o.ts=Date.now();localStorage.setItem('fin',JSON.stringify(o));alert('تم. أدخل رمز النسخة المسترجعة.');showLock()}).catch(()=>alert('ملف غير صالح'))}
 function wipe(){if(confirm('حذف كل البيانات نهائيًا؟ لا يمكن التراجع.')&&confirm('تأكيد أخير: حذف كل شيء؟')){localStorage.removeItem('fin');localStorage.removeItem('finf');showLock()}}
 
 function render(){
