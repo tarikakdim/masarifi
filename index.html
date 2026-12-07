@@ -232,7 +232,7 @@ function dayline(a){
  e.forEach(x=>d[+x.d.slice(8,10)-1]+=x.a);
  let c=0;const cum=d.map(v=>c+=v),mx=Math.max(1,c),W=300,H=100;
  const pts=cum.map((v,i)=>`${(i/(n-1||1)*W).toFixed(1)},${(H-v/mx*H).toFixed(1)}`).join(' ');
- return `<div class="card"><h2>📉 تراكم الإنفاق خلال الشهر</h2><svg viewBox="0 0 ${W} ${H+4}" width="100%"><polyline points="${pts}" fill="none" stroke="#b91c1c" stroke-width="2.5" stroke-linejoin="round"/></svg><div class="row mut"><span>1</span><b>${fmt(c)}</b><span>${n}</span></div></div>`}
+ return `<div class="card"><h2>📉 تراكم الإنفاق خلال الشهر</h2><svg viewBox="0 0 ${W} ${H+4}" width="100%"><polyline points="${pts}" fill="none" stroke="#b91c1c" stroke-width="2.5" stroke-linejoin="round"/></svg><div class="row mut" dir="ltr"><span>1</span><b>${fmt(c)}</b><span>${n}</span></div></div>`}
 
 // ---------- views ----------
 function pctBar(v,l){const p=l?Math.min(100,v/l*100):0;return `<div class="bar ${p>=100?'o':p>=80?'w':''}"><i style="width:${p}%"></i></div>`}
@@ -403,7 +403,8 @@ async function impGo(){const have=new Set(S.tx.map(x=>x.k).filter(Boolean));let 
 
 // ---------- actions ----------
 async function addTx(){const a=+$('a').value;if(!(a>0))return alert('أدخل مبلغًا صحيحًا');
- S.tx.push({id:Date.now(),t:type,a,c:$('c').value,d:$('d').value,n:$('n').value.trim()});await save();tab='home';render()}
+ const d=$('d').value;if(!d)return alert('اختر التاريخ');
+ S.tx.push({id:Date.now(),t:type,a,c:$('c').value,d,n:$('n').value.trim()});mon=d.slice(0,7);await save();tab='home';render()}
 async function delTx(id){if(!confirm('حذف العملية؟'))return;S.tx=S.tx.filter(x=>x.id!==id);await save();render()}
 function autoBudget(){const inc=sum(mtx(),'i');
  const w={سكن:.2,طعام:.15,مواصلات:.05,فواتير:.05,صحة:.02,تعليم:.02,ديون:.01,ترفيه:.12,ملابس:.06,أخرى:.12};
